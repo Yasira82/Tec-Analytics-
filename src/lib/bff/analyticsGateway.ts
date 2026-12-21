@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { APP_SOURCE } from '@/lib/app-source';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { resolveProStatus as resolveSharedProStatus } from '@/lib/subscription/pro-status';
 
 // Server-only proxy to tec-analytics-service through the API Gateway.
 //   gateway path:  ${GW}/api/analytics/*  → service /analytics/*  (service-registry pathRewrite)
@@ -49,37 +49,13 @@ export const forwardAnalyticsGet = forwardGatewayGet;
 /**
  * The caller's LIVE Merchant-Pro entitlement (C-105 §7). Read from commerce (the
  * Subscription owner, C-47) with the session JWT — Analytics never STORES billing
- * truth (P5); it only reflects it to gate a Pro feature. Pro only while the period is
- * live (active + not expired + a real paid plan). Any failure → false (fail closed, P6).
+ * truth (P5); it only reflects it to gate a Pro feature. It reads the answer through
+ * the shared fail-closed reader (readProState via pro-status), the same one the Pro
+ * card and Settings use, so the gates and the screens never disagree: a paid plan with
+ * no `isActive` or no period end is not Pro. No token or any failure → false (P6).
  */
 export async function resolveProStatus(req: NextRequest): Promise<boolean> {
-  if (!GW) return false;
   const token = req.cookies.get('tec_access_token')?.value ?? '';
   if (!token) return false;
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Authorization:  `Bearer ${token}`,
-    'x-request-id': crypto.randomUUID(),
-  };
-  if (process.env.INTERNAL_SECRET) headers['x-internal-key'] = process.env.INTERNAL_SECRET;
-
-  try {
-    const res = await gatewayFetch(`${GW}/api/commerce/subscriptions/status?app=${encodeURIComponent(APP_SOURCE)}`, { headers, cache: 'no-store' });
-    if (!res.ok) return false;
-    const d = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    // Commerce returns the NESTED contract { success, data: { subscription: {...} } }
-    // (guarded by subscription.contract.spec). Reading d.data.plan (flat) always
-    // resolves '' → FREE, which 403'd export for genuine Pro users. Unwrap .subscription.
-    const outer = (d.data ?? d) as Record<string, unknown>;
-    const s = ((outer.subscription ?? outer) ?? {}) as Record<string, unknown>;
-    const plan = String(s.plan ?? s.tier ?? '').toUpperCase();
-    const active  = s.isActive === true || s.active === true || (plan !== '' && plan !== 'FREE');
-    const expired = s.isExpired === true;
-    const end     = s.current_period_end ?? s.currentPeriodEnd ?? s.expires_at;
-    const notExpired = !expired && (!end || new Date(String(end)).getTime() > Date.now());
-    return active && notExpired && plan !== '' && plan !== 'FREE';
-  } catch {
-    return false;
-  }
+  return resolveSharedProStatus(token);
 }
