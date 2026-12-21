@@ -4,7 +4,7 @@
 // A real Pi User-to-App payment (also satisfies the Pi Portal "Process a
 // Transaction" checklist step). ADR-007 dual-mode: Hub navigation → Mode 1
 // (Hub modal); standalone in Pi Browser → Mode 2 (direct createU2APayment).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TEC_COLORS } from '@yasser172/tec-ui';
 import {
   isHubNavigation,
@@ -38,6 +38,9 @@ type Status = 'idle' | 'creating' | 'paying' | 'success' | 'cancelled' | 'error'
 export function ProUpgrade() {
   const [piReady, setPiReady] = useState(false);
   const [status,  setStatus]  = useState<Status>('idle');
+  // Set before the first await and released in `finally`: a second tap inside the
+  // same render still sees `status` as idle, so the ref is what refuses it.
+  const inFlight = useRef(false);
   const [message, setMessage] = useState('');
 
   // Reflect the real subscription (activated by commerce-service when a Pro payment
@@ -81,7 +84,7 @@ export function ProUpgrade() {
   }, []);
 
   const handleUpgrade = async () => {
-    if (status === 'creating' || status === 'paying') return;
+    if (inFlight.current || status === 'creating' || status === 'paying') return;
 
     // ADR-007 (C-76): check Hub navigation FIRST — before any Pi SDK call.
     if (isHubNavigation() || (window as { __TEC_PI_FOREIGN_SESSION?: boolean }).__TEC_PI_FOREIGN_SESSION
@@ -91,6 +94,7 @@ export function ProUpgrade() {
     }
 
     // Mode 2 — standalone Pi Browser payment.
+    inFlight.current = true;
     setStatus('creating');
     setMessage('');
     try {
@@ -113,6 +117,8 @@ export function ProUpgrade() {
     } catch (err) {
       setStatus('error');
       setMessage(asText(err) || 'Payment failed. Please try again.');
+    } finally {
+      inFlight.current = false;
     }
   };
 
