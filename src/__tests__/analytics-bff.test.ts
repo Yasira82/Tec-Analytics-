@@ -104,7 +104,8 @@ describe('GET /api/bff/analytics/events', () => {
 describe('GET /api/bff/analytics/me/export (Pro-only CSV)', () => {
   const subResp = (plan: string) => ({
     ok: true, status: 200,
-    json: async () => ({ data: { plan, isActive: true, isExpired: false } }),
+    // commerce always sends the period end; the shared reader requires it.
+    json: async () => ({ data: { plan, isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } }),
   } as Response);
 
   it('returns 401 without a token (fail closed)', async () => {
@@ -119,6 +120,23 @@ describe('GET /api/bff/analytics/me/export (Pro-only CSV)', () => {
     const res = await GET(makeReq({ cookies: { tec_access_token: 'tok' }, url: 'http://localhost/api/bff/analytics/me/export' }));
     expect(res.status).toBe(403);
     // it never reached the activity endpoint — only the subscription check ran
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
+  });
+
+  // The gate reads Pro with the shared fail-closed reader (readProState), the same one
+  // the Pro card and Settings use: a paid plan with no `isActive`, or with no period
+  // end, is not live Pro there, so it must not open the paid export here.
+  it.each([
+    ['no isActive',   { plan: 'PRO', isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' }],
+    ['no period end', { plan: 'PRO', isActive: true, isExpired: false }],
+  ])('returns 403 for a paid plan with %s (fail closed, like the Pro card)', async (_label, sub) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true, status: 200, json: async () => ({ data: { subscription: sub } }),
+    } as Response);
+    const { GET } = await import('@/app/api/bff/analytics/me/export/route');
+    const res = await GET(makeReq({ cookies: { tec_access_token: 'tok' }, url: 'http://localhost/api/bff/analytics/me/export' }));
+    expect(res.status).toBe(403);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     fetchSpy.mockRestore();
   });
@@ -170,7 +188,8 @@ describe('GET /api/bff/analytics/me/export (Pro-only CSV)', () => {
 describe('GET /api/bff/analytics/me/intelligence', () => {
   const subResp = (plan: string) => ({
     ok: true, status: 200,
-    json: async () => ({ data: { plan, isActive: true, isExpired: false } }),
+    // commerce always sends the period end; the shared reader requires it.
+    json: async () => ({ data: { plan, isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } }),
   } as Response);
 
   it('returns 401 without a token (fail closed)', async () => {
