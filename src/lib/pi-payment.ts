@@ -29,8 +29,7 @@ export interface PaymentResult {
   message?:   string;
 }
 
-const APP_SOURCE = 'analytics';
-
+import { APP_SOURCE } from './app-source';
 import { hubPaymentOrigin, isHubReferrer } from '@/lib/pi-network';
 import { piSession } from '@/lib/pi/pi-session';
 import { PiRuntime } from '@/lib/pi/PiRuntime';
